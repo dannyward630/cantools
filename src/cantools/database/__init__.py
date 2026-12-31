@@ -103,7 +103,9 @@ def load_file(filename: StringPathLike,
     `encoding` specifies the file encoding. If ``None``, the encoding
     is selected based on the database format as in the table
     below. Use ``open()`` and :func:`~cantools.database.load()` if
-    platform dependent encoding is desired.
+    platform dependent encoding is desired. When the default DBC
+    encoding replaces undecodable bytes, a warning suggests specifying
+    the file encoding explicitly.
 
     +-----------------+-------------------+
     | Database format | Default encoding  |
@@ -152,10 +154,12 @@ def load_file(filename: StringPathLike,
 
     """
 
+    use_default_encoding = encoding is None
     database_format, encoding = _resolve_database_format_and_encoding(
         database_format,
         encoding,
         filename)
+    warn_on_replacement = use_default_encoding and database_format == 'dbc'
 
     cache_dir = cache_dir or os.getenv("CANTOOLS_CACHE_DIR", None)
     if cache_dir and not _DISKCACHE_AVAILABLE:
@@ -187,6 +191,8 @@ def load_file(filename: StringPathLike,
                     # Earlier cached messages lack explicit receivers.
                     'message-receivers',
                 )
+                if warn_on_replacement:
+                    cache_key += ('checked-dbc-encoding',)
 
             if cache_key is not None:
                 db = cache.get(cache_key)
@@ -194,12 +200,25 @@ def load_file(filename: StringPathLike,
                     return db
 
         with open(filename, encoding=encoding, errors='replace') as fin:
-            db = load(fin,
-                    database_format,
-                    frame_id_mask,
-                    prune_choices,
-                    strict,
-                    sort_signals)
+            contents = fin.read()
+
+        # The default DBC codec (cp1252) cannot decode any byte to U+FFFD.
+        if warn_on_replacement and "\ufffd" in contents:
+            warnings.warn(
+                f"Decoding DBC file {filename!s} as {encoding} replaced "
+                "undecodable bytes. Pass encoding= with the file's encoding.",
+                UserWarning,
+                stacklevel=2,
+            )
+            # A later load should report the replacement again.
+            cache_key = None
+
+        db = load_string(contents,
+                         database_format,
+                         frame_id_mask,
+                         prune_choices,
+                         strict,
+                         sort_signals)
 
         if cache is not None and cache_key is not None:
             cache[cache_key] = db

@@ -5019,6 +5019,31 @@ BA_ "GenMsgSendType" BO_ 1 "";
             r"VWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
             + replaced)
 
+    def test_load_file_warns_when_default_dbc_decoding_replaces_bytes(self):
+        comment = "\u80fd\u91cf\u56de\u6536\u72b6\u6001"
+        with tempfile.TemporaryDirectory() as tmp:
+            filename = Path(tmp) / "example.dbc"
+            cache_dir = os.path.join(tmp, "cache")
+            filename.write_text(
+                f'BO_ 1 Example: 8 Node\nCM_ BO_ 1 "{comment}";\n',
+                encoding="utf-8",
+            )
+
+            # An explicit cp1252 read can populate the existing cache key.
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                cantools.database.load_file(
+                    filename, encoding="cp1252", cache_dir=cache_dir)
+                explicit = cantools.database.load_file(
+                    filename, encoding="utf-8", cache_dir=cache_dir)
+            self.assertEqual(explicit.messages[0].comment, comment)
+
+            for _ in range(2):
+                with self.assertWarnsRegex(UserWarning, "cp1252.*encoding="):
+                    default = cantools.database.load_file(
+                        filename, cache_dir=cache_dir)
+                self.assertIn("\ufffd", default.messages[0].comment)
+
     def test_performance_big_endian_signals(self):
         """Test encode/decode performance of a frame with big endian signals.
 
@@ -10501,8 +10526,8 @@ BA_ "SystemSignalLongSymbol" SG_ 100 {short_name} "{long_name}";
                       filename, os.path.getmtime(filename))
         with cantools.database.diskcache.Cache(self.cache_dir) as cache:
             cache[legacy_key] = legacy
-        with unittest.mock.patch.object(cantools.database, 'load',
-                                         wraps=cantools.database.load) as load:
+        with unittest.mock.patch.object(cantools.database, 'load_string',
+                                         wraps=cantools.database.load_string) as load:
             db = cantools.database.load_file(filename, cache_dir=self.cache_dir)
             self.assertEqual(db.comment, 'SpecialRelease')
             self.assertIsNone(db.buses[0].comment)
@@ -10520,8 +10545,8 @@ BA_ "SystemSignalLongSymbol" SG_ 100 {short_name} "{long_name}";
                       filename, os.path.getmtime(filename), 'database-comments')
         with cantools.database.diskcache.Cache(self.cache_dir) as cache:
             cache[legacy_key] = legacy
-        with unittest.mock.patch.object(cantools.database, 'load',
-                                        wraps=cantools.database.load) as load:
+        with unittest.mock.patch.object(cantools.database, 'load_string',
+                                        wraps=cantools.database.load_string) as load:
             for _ in range(2):
                 db = cantools.database.load_file(filename, cache_dir=self.cache_dir)
                 self.assertEqual(db.comment, '\n    Simulator.\n  ')
